@@ -37,6 +37,10 @@ namespace Fanben.BrickPlugin.CAD.AutoCAD
         /// </summary>
         public void CreateWallBrickSolid(Brick3DPlacement placement, string layerName)
         {
+            if (placement == null || placement.ActualLength <= 0 ||
+                placement.ActualHeight <= 0 || placement.ActualThickness <= 0)
+                return;
+
             using (var tr = _db.TransactionManager.StartTransaction())
             {
                 var bt = (BlockTable)tr.GetObject(_db.BlockTableId, OpenMode.ForRead);
@@ -44,41 +48,38 @@ namespace Fanben.BrickPlugin.CAD.AutoCAD
 
                 // Solid3d.CreateBox 参数：(xLength, yLength, zLength)
                 // 注意 AutoCAD 坐标系: X=长度, Y=墙厚方向, Z=高度方向
-                using (var solid = new Solid3d())
+                var solid = new Solid3d();
+                solid.RecordHistory = true;
+                solid.CreateBox(
+                    placement.ActualLength,      // X = 砖的长度
+                    placement.ActualThickness,   // Y = 墙厚
+                    placement.ActualHeight       // Z = 砖的高度
+                );
+
+                // 移动到正确位置
+                var moveTo = Matrix3d.Displacement(
+                    new Vector3d(
+                        placement.Position.X + placement.ActualLength / 2.0,
+                        placement.Position.Y + placement.ActualThickness / 2.0,
+                        placement.Position.Z + placement.ActualHeight / 2.0));
+
+                solid.TransformBy(moveTo);
+
+                // 如果有旋转（绕Z轴）
+                if (Math.Abs(placement.Rotation) > 0.001)
                 {
-                    solid.RecordHistory = true;
-                    solid.CreateBox(
-                        placement.ActualLength,      // X = 砖的长度
-                        placement.ActualThickness,   // Y = 墙厚
-                        placement.ActualHeight       // Z = 砖的高度
-                    );
-
-                    // 移动到正确位置
-                    var moveTo = Matrix3d.Displacement(
-                        new Vector3d(
-                            placement.Position.X,
-                            placement.Position.Y,
-                            placement.Position.Z));
-
-                    solid.TransformBy(moveTo);
-
-                    // 如果有旋转（绕Z轴）
-                    if (Math.Abs(placement.Rotation) > 0.001)
-                    {
-                        var rotCenter = new Point3d(
-                            placement.Position.X + placement.ActualLength / 2.0,
-                            placement.Position.Y + placement.ActualThickness / 2.0,
-                            placement.Position.Z + placement.ActualHeight / 2.0);
-                        solid.TransformBy(Matrix3d.Rotation(
-                            placement.Rotation * Math.PI / 180.0,
-                            Vector3d.ZAxis, rotCenter));
-                    }
-
-                    solid.Layer = layerName;
-                    btr.AppendEntity(solid);
-                    tr.AddNewlyCreatedDBObject(solid, true);
+                    var rotCenter = new Point3d(
+                        placement.Position.X + placement.ActualLength / 2.0,
+                        placement.Position.Y + placement.ActualThickness / 2.0,
+                        placement.Position.Z + placement.ActualHeight / 2.0);
+                    solid.TransformBy(Matrix3d.Rotation(
+                        placement.Rotation * Math.PI / 180.0,
+                        Vector3d.ZAxis, rotCenter));
                 }
 
+                solid.Layer = layerName;
+                btr.AppendEntity(solid);
+                tr.AddNewlyCreatedDBObject(solid, true);
                 tr.Commit();
             }
         }
@@ -88,6 +89,7 @@ namespace Fanben.BrickPlugin.CAD.AutoCAD
         /// </summary>
         public void CreateWallBrickSolids(List<Brick3DPlacement> placements, string layerName)
         {
+            if (placements == null) return;
             foreach (var placement in placements)
                 CreateWallBrickSolid(placement, layerName);
         }
@@ -101,6 +103,8 @@ namespace Fanben.BrickPlugin.CAD.AutoCAD
         public void CreateFloorBrickExtrusion(BrickPlacement placement,
             double thickness, string layerName)
         {
+            if (placement == null || thickness <= 0) return;
+
             using (var tr = _db.TransactionManager.StartTransaction())
             {
                 var bt = (BlockTable)tr.GetObject(_db.BlockTableId, OpenMode.ForRead);
@@ -117,6 +121,13 @@ namespace Fanben.BrickPlugin.CAD.AutoCAD
                 poly.AddVertexAt(2, new Point2d(x + w, y + h), 0, 0, 0);
                 poly.AddVertexAt(3, new Point2d(x, y + h), 0, 0, 0);
                 poly.Closed = true;
+
+                if (Math.Abs(placement.Rotation) > 0.001)
+                {
+                    var center = new Point3d(x + w / 2, y + h / 2, 0);
+                    poly.TransformBy(Matrix3d.Rotation(
+                        placement.Rotation * Math.PI / 180.0, Vector3d.ZAxis, center));
+                }
 
                 // 设置拉伸厚度（正数向上 = +Z 方向）
                 poly.Thickness = thickness;
@@ -135,6 +146,7 @@ namespace Fanben.BrickPlugin.CAD.AutoCAD
         public void CreateFloorBrickExtrusions(List<BrickPlacement> placements,
             double thickness, string layerName)
         {
+            if (placements == null) return;
             foreach (var placement in placements)
                 CreateFloorBrickExtrusion(placement, thickness, layerName);
         }
@@ -150,6 +162,13 @@ namespace Fanben.BrickPlugin.CAD.AutoCAD
         public void PreciseTrimBrick(Brick3DPlacement placement,
             List<Opening3DInfo> openings, string layerName)
         {
+            if (placement == null) return;
+            if (openings == null || openings.Count == 0)
+            {
+                CreateWallBrickSolid(placement, layerName);
+                return;
+            }
+
             using (var tr = _db.TransactionManager.StartTransaction())
             {
                 var bt = (BlockTable)tr.GetObject(_db.BlockTableId, OpenMode.ForRead);
@@ -163,7 +182,9 @@ namespace Fanben.BrickPlugin.CAD.AutoCAD
                     placement.ActualHeight);
 
                 var moveTo = Matrix3d.Displacement(new Vector3d(
-                    placement.Position.X, placement.Position.Y, placement.Position.Z));
+                    placement.Position.X + placement.ActualLength / 2.0,
+                    placement.Position.Y + placement.ActualThickness / 2.0,
+                    placement.Position.Z + placement.ActualHeight / 2.0));
                 solid.TransformBy(moveTo);
 
                 // 对每个与之相交的洞口执行布尔减法
@@ -184,6 +205,9 @@ namespace Fanben.BrickPlugin.CAD.AutoCAD
                     catch
                     {
                         // 布尔运算失败（不重叠等），跳过
+                    }
+                    finally
+                    {
                         openingSolid.Dispose();
                     }
                 }
@@ -223,10 +247,7 @@ namespace Fanben.BrickPlugin.CAD.AutoCAD
 
             // 洞口在墙平面上的 XY 尺寸
             double ox = opening.Boundary.MinX;
-            double oy = opening.Boundary.MinY; // 墙厚方向
             double ow = opening.Boundary.Width;
-            double od = opening.Boundary.Height; // 实际是墙厚方向跨度
-
             // Z 方向
             double oz = opening.BottomZ;
             double oh = opening.Height;
@@ -240,9 +261,9 @@ namespace Fanben.BrickPlugin.CAD.AutoCAD
 
             // 移动洞口到正确位置
             var moveTo = Matrix3d.Displacement(new Vector3d(
-                ox - margin / 2.0,
-                brick.Position.Y - margin / 2.0,
-                oz - margin / 2.0));
+                ox + ow / 2.0,
+                brick.Position.Y + brick.ActualThickness / 2.0,
+                oz + oh / 2.0));
             solid.TransformBy(moveTo);
 
             return solid;
@@ -254,6 +275,7 @@ namespace Fanben.BrickPlugin.CAD.AutoCAD
         public void PreciseTrimWallBricks(List<Brick3DPlacement> placements,
             List<Opening3DInfo> openings, string layerName)
         {
+            if (placements == null) return;
             foreach (var placement in placements)
             {
                 PreciseTrimBrick(placement, openings, layerName);
@@ -267,6 +289,8 @@ namespace Fanben.BrickPlugin.CAD.AutoCAD
         /// </summary>
         public void Draw3DGrid(Wall3DRegion wall, double gridSpacing, string layerName)
         {
+            if (wall == null || gridSpacing <= 0) return;
+
             using (var tr = _db.TransactionManager.StartTransaction())
             {
                 var bt = (BlockTable)tr.GetObject(_db.BlockTableId, OpenMode.ForRead);

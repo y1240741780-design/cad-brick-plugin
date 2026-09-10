@@ -355,7 +355,9 @@ namespace Fanben.BrickPlugin.UI.Palettes
             string name = _cbSpecPreset.SelectedItem?.ToString() ?? "自定义";
             double.TryParse(_tbLength.Text, out double len);
             double.TryParse(_tbWidth.Text, out double wid);
-            return new BrickSpec { Name = name, Length = len, Width = wid, Thickness = 10 };
+            var preset = BrickSpec.Presets.FirstOrDefault(s => s.Name == name);
+            double thickness = preset?.Thickness ?? 10;
+            return new BrickSpec { Name = name, Length = len, Width = wid, Thickness = thickness };
         }
 
         private StartPointMode GetStartPointMode()
@@ -411,5 +413,10 @@ namespace Fanben.BrickPlugin.UI.Palettes
         /// 是否启用了 3D 模式
         /// </summary>
         public bool Is3DEnabled => _chkEnable3D.Checked;
+
+        /// <summary>
+        /// 当前选择的排砖类型
+        /// </summary>
+        public TileType SelectedTileType => _rbWall.Checked ? TileType.Wall : TileType.Floor;
     }
 }

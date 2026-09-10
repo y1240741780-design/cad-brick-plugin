@@ -5,8 +5,10 @@ using System.Linq;
 using Autodesk.AutoCAD.Runtime;
 using Fanben.BrickPlugin.CAD.Abstractions;
 using Fanben.BrickPlugin.CAD.AutoCAD;
+using Fanben.BrickPlugin.Core.AreaAnalyzer;
 using Fanben.BrickPlugin.Core.Algorithms;
 using Fanben.BrickPlugin.Core.Models;
+using Fanben.BrickPlugin.UI.Palettes;
 
 // 使 AutoCAD 自动发现此程序集中的命令
 [assembly: CommandClass(typeof(Fanben.BrickPlugin.CAD.Commands.BrickCommands))]
@@ -30,8 +32,7 @@ namespace Fanben.BrickPlugin.CAD.Commands
             EnsureAllLayers(layerSvc);
 
             // 打开 PaletteSet 面板
-            var palette = new UI.Palettes.MainPalette();
-            // 面板由 AutoCAD PaletteSet 系统托管
+            BrickPaletteSet.Show();
             _ed.WriteMessage("\n🧱 CAD 排砖插件 v1.0 — 请使用面板设置参数并开始排砖");
         }
 
@@ -69,7 +70,7 @@ namespace Fanben.BrickPlugin.CAD.Commands
                 CutMode = CutConstraintMode.Comprehensive,
             };
 
-            var areaAnalyzer = new AreaAnalyzer.AreaAnalyzer();
+            var areaAnalyzer = new AreaAnalyzer();
             var region = new TileRegion
             {
                 Name = "墙面",
@@ -120,14 +121,14 @@ namespace Fanben.BrickPlugin.CAD.Commands
                 CutMode = CutConstraintMode.Comprehensive,
             };
 
-            var areaAnalyzer = new AreaAnalyzer.AreaAnalyzer();
+            var areaAnalyzer = new AreaAnalyzer();
             var region = new TileRegion
             {
                 Name = "地面",
                 TileType = TileType.Floor,
                 BoundaryPoints = boundaries[0]
             };
-            region.BoundingBox = areaAnalyzer.ComputeBoundingBox(region.BoundingBox);
+            region.BoundingBox = areaAnalyzer.ComputeBoundingBox(region.BoundaryPoints);
             request.Regions.Add(region);
 
             // 执行排砖
@@ -219,10 +220,11 @@ namespace Fanben.BrickPlugin.CAD.Commands
             {
                 _ed.WriteMessage("\n   创建实体块...");
                 int blockIdx = 0;
+                string blockPrefix = $"BRICK_{DateTime.Now:HHmmssfff}";
                 foreach (var placement in result.Placements)
                 {
                     drawingSvc.CreateBrickBlock(placement,
-                        $"BRICK_{blockIdx++}", AcadDrawingService.Layers.Outline);
+                        $"{blockPrefix}_{blockIdx++}", AcadDrawingService.Layers.Outline);
                 }
             }
 
@@ -239,7 +241,7 @@ namespace Fanben.BrickPlugin.CAD.Commands
             // 绘制避让区域标记
             foreach (var region in request.Regions)
             {
-                if (region.Openings.Count > 0)
+                if (region.Openings != null && region.Openings.Count > 0)
                 {
                     drawingSvc.DrawOpeningMarkers(region.Openings,
                         AcadDrawingService.Layers.Avoidance);
@@ -260,16 +262,18 @@ namespace Fanben.BrickPlugin.CAD.Commands
 
             // 导出 Excel
             string docPath = new AcadSelectionService().GetCurrentDocumentPath();
-            string dir = Path.GetDirectoryName(docPath) ?? Environment.GetFolderPath(Environment.SpecialFolder.Desktop);
-            string excelPath = Path.Combine(dir, $"排砖统计_{DateTime.Now:yyyyMMdd_HHmmss}.xlsx");
+            string dir = Path.GetDirectoryName(docPath);
+            if (string.IsNullOrWhiteSpace(dir))
+                dir = Environment.GetFolderPath(Environment.SpecialFolder.Desktop);
+            string excelPath = Path.Combine(dir, $"排砖统计_{DateTime.Now:yyyyMMdd_HHmmss}.csv");
 
             if (drawingSvc.ExportToExcel(result, excelPath))
             {
-                _ed.WriteMessage($"\n📁 Excel 导出: {excelPath}");
+                _ed.WriteMessage($"\n📁 统计导出: {excelPath}");
             }
             else
             {
-                _ed.WriteMessage($"\n⚠️ Excel 导出失败, 改为 CSV 格式");
+                _ed.WriteMessage($"\n⚠️ 统计导出失败");
             }
         }
 
@@ -320,7 +324,7 @@ namespace Fanben.BrickPlugin.CAD.Commands
             var openingPolys = selectionSvc.SelectOpeningPolylines("选择洞口多段线");
 
             // 构建区域
-            var areaAnalyzer = new AreaAnalyzer.AreaAnalyzer();
+            var areaAnalyzer = new AreaAnalyzer();
             var wallRegion = new Wall3DRegion
             {
                 Name = "3D墙面",
@@ -377,16 +381,17 @@ namespace Fanben.BrickPlugin.CAD.Commands
 
             _ed.WriteMessage($"\n✅ 3D排砖完成! 墙砖:{result.WallPlacements.Count}块, 耗时{result.ExecutionTimeMs}ms");
 
-            // 绘制墙砖 Solid3d
-            _ed.WriteMessage("\n   创建墙砖 3D 实体...");
-            drawing3D.CreateWallBrickSolids(result.WallPlacements, Acad3DDrawingService.Layers3D.Wall3D);
-
-            // 如果启用精确修剪且有洞口
+            // 绘制墙砖 Solid3d。精确修剪模式会直接生成修剪后的实体，避免重复绘制完整砖块。
             if (request3D.PreciseTrim && wallRegion.Openings3D.Count > 0)
             {
                 _ed.WriteMessage("\n   精确修剪洞口（布尔减法）...");
                 drawing3D.PreciseTrimWallBricks(result.WallPlacements,
                     wallRegion.Openings3D, Acad3DDrawingService.Layers3D.Wall3D);
+            }
+            else
+            {
+                _ed.WriteMessage("\n   创建墙砖 3D 实体...");
+                drawing3D.CreateWallBrickSolids(result.WallPlacements, Acad3DDrawingService.Layers3D.Wall3D);
             }
 
             // 地砖（如果有）

@@ -1,6 +1,11 @@
 using System;
+using System.Collections.Generic;
 using Autodesk.AutoCAD.ApplicationServices;
 using Autodesk.AutoCAD.Windows;
+using Fanben.BrickPlugin.CAD.AutoCAD;
+using Fanben.BrickPlugin.Core.Algorithms;
+using Fanben.BrickPlugin.Core.AreaAnalyzer;
+using Fanben.BrickPlugin.Core.Models;
 
 namespace Fanben.BrickPlugin.UI.Palettes
 {
@@ -42,14 +47,6 @@ namespace Fanben.BrickPlugin.UI.Palettes
             _paletteSet.Size = new System.Drawing.Size(300, 750);
             _isShown = true;
 
-            // 面板关闭时清理
-            _paletteSet.VisibleChanged += (s, e) =>
-            {
-                if (!_paletteSet.Visible && _paletteSet != null)
-                {
-                    _isShown = false;
-                }
-            };
         }
 
         /// <summary>
@@ -66,7 +63,7 @@ namespace Fanben.BrickPlugin.UI.Palettes
 
                 // 选择闭合多段线
                 ed.WriteMessage("\n选择排砖区域边界多段线（闭合）...");
-                var selSvc = new CAD.AutoCAD.AcadSelectionService();
+                var selSvc = new AcadSelectionService();
                 var boundaries = selSvc.SelectClosedPolylines("选择区域边界多段线");
 
                 if (boundaries.Count == 0)
@@ -75,34 +72,49 @@ namespace Fanben.BrickPlugin.UI.Palettes
                     return;
                 }
 
-                // 如果是墙砖且开启了避让，选择门窗洞口
-                if (request.AvoidanceMode != Core.Models.AvoidanceMode.None)
+                if (request.StartPointMode == StartPointMode.Manual)
                 {
-                    ed.WriteMessage("\n选择门窗洞口多段线（无则按 ESC 跳过）...");
-                    var openings = selSvc.SelectOpeningPolylines("选择门窗洞口多段线");
-                    if (openings != null && openings.Count > 0)
+                    request.ManualStartPoint = selSvc.PickPoint("指定起铺点");
+                    if (request.ManualStartPoint == null)
                     {
-                        var areaAnalyzer = new Core.AreaAnalyzer.AreaAnalyzer();
-                        foreach (var region in request.Regions)
-                        {
-                            region.Openings = areaAnalyzer.DetectOpenings(region, openings);
-                        }
+                        ed.WriteMessage("\n⚠️ 未指定起铺点，已改为居中起铺");
+                        request.StartPointMode = StartPointMode.Center;
                     }
                 }
 
                 // 构建区域
-                var region = new Core.Models.TileRegion
+                var region = new TileRegion
                 {
                     Name = "排砖区域",
-                    TileType = Core.Models.TileType.Floor,
+                    TileType = _mainPalette.SelectedTileType,
                     BoundaryPoints = boundaries[0]
                 };
-                var areaAnalyzer2 = new Core.AreaAnalyzer.AreaAnalyzer();
-                region.BoundingBox = areaAnalyzer2.ComputeBoundingBox(region.BoundaryPoints);
+                var areaAnalyzer = new AreaAnalyzer();
+                region.BoundingBox = areaAnalyzer.ComputeBoundingBox(region.BoundaryPoints);
+
+                List<List<Point2D>> openings = null;
+
+                // 如果是墙砖且开启了避让，选择门窗洞口
+                if (region.TileType == TileType.Wall && request.AvoidanceMode != AvoidanceMode.None)
+                {
+                    ed.WriteMessage("\n选择门窗洞口多段线（无则按 ESC 跳过）...");
+                    openings = selSvc.SelectOpeningPolylines("选择门窗洞口多段线");
+                    if (openings != null && openings.Count > 0)
+                    {
+                        region.Openings = areaAnalyzer.DetectOpenings(region, openings);
+                    }
+                }
+
                 request.Regions.Add(region);
 
-                // 执行排砖（委托给 BrickCommands 中的核心逻辑）
-                var engine = new Core.Algorithms.BrickLayoutEngine();
+                if (_mainPalette.Is3DEnabled && region.TileType == TileType.Wall)
+                {
+                    Execute3DWallLayout(ed, request, region, openings);
+                    return;
+                }
+
+                // 执行排砖
+                var engine = new BrickLayoutEngine();
                 var result = engine.Execute(request);
 
                 if (!result.Success)
@@ -113,37 +125,49 @@ namespace Fanben.BrickPlugin.UI.Palettes
 
                 ed.WriteMessage($"\n✅ 排砖完成! 共 {result.Placements.Count} 块砖, 耗时 {result.ExecutionTimeMs}ms");
 
-                // 绘制
-                var drawingSvc = new CAD.AutoCAD.AcadDrawingService();
-                var layerSvc = new CAD.AutoCAD.AcadLayerService();
-                EnsureLayers(layerSvc);
+                var drawingSvc = new AcadDrawingService();
 
-                if (request.Presentation.HasFlag(Core.Models.PresentationStyle.Outline))
-                    drawingSvc.DrawBrickOutlines(result.Placements, CAD.AutoCAD.AcadDrawingService.Layers.Outline);
-
-                if (request.Presentation.HasFlag(Core.Models.PresentationStyle.Block))
+                using (doc.LockDocument())
                 {
-                    int idx = 0;
-                    foreach (var p in result.Placements)
-                        drawingSvc.CreateBrickBlock(p, $"B_{idx++}", CAD.AutoCAD.AcadDrawingService.Layers.Outline);
+                    // 绘制
+                    var layerSvc = new AcadLayerService();
+                    EnsureLayers(layerSvc);
+
+                    if (request.Presentation.HasFlag(PresentationStyle.Outline))
+                        drawingSvc.DrawBrickOutlines(result.Placements, AcadDrawingService.Layers.Outline);
+
+                    if (request.Presentation.HasFlag(PresentationStyle.Block))
+                    {
+                        int idx = 0;
+                        string blockPrefix = $"B_{DateTime.Now:HHmmssfff}";
+                        foreach (var p in result.Placements)
+                            drawingSvc.CreateBrickBlock(p, $"{blockPrefix}_{idx++}", AcadDrawingService.Layers.Outline);
+                    }
+
+                    if (request.Presentation.HasFlag(PresentationStyle.Hatch))
+                        foreach (var p in result.Placements)
+                            drawingSvc.CreateBrickHatch(p, "ANSI31", AcadDrawingService.Layers.Hatch);
+
+                    if (_mainPalette.Is3DEnabled && region.TileType == TileType.Floor)
+                    {
+                        var drawing3D = new Acad3DDrawingService();
+                        drawing3D.CreateFloorBrickExtrusions(result.Placements,
+                            request.BrickSpec.Thickness, Acad3DDrawingService.Layers3D.Floor3D);
+                    }
+
+                    // 统计表
+                    var summary = result.MaterialSummary;
+                    ed.WriteMessage($"\n📊 {summary.SpecName} | 整:{summary.WholeBrickCount} 切:{summary.CutBrickCount} | 损耗:{summary.WasteRate:F1}%");
+
+                    var insertPt = new Point2D(
+                        region.BoundingBox.MaxX + 500, region.BoundingBox.MaxY);
+                    drawingSvc.CreateMaterialTable(insertPt, summary);
                 }
-
-                if (request.Presentation.HasFlag(Core.Models.PresentationStyle.Hatch))
-                    foreach (var p in result.Placements)
-                        drawingSvc.CreateBrickHatch(p, "ANSI31", CAD.AutoCAD.AcadDrawingService.Layers.Hatch);
-
-                // 统计表
-                var summary = result.MaterialSummary;
-                ed.WriteMessage($"\n📊 {summary.SpecName} | 整:{summary.WholeBrickCount} 切:{summary.CutBrickCount} | 损耗:{summary.WasteRate:F1}%");
-
-                var insertPt = new Core.Models.Point2D(
-                    region.BoundingBox.MaxX + 500, region.BoundingBox.MaxY);
-                drawingSvc.CreateMaterialTable(insertPt, summary);
 
                 // Excel
                 string excelPath = System.IO.Path.Combine(
                     Environment.GetFolderPath(Environment.SpecialFolder.Desktop),
-                    $"排砖统计_{DateTime.Now:yyyyMMdd_HHmmss}.xlsx");
+                    $"排砖统计_{DateTime.Now:yyyyMMdd_HHmmss}.csv");
                 drawingSvc.ExportToExcel(result, excelPath);
                 ed.WriteMessage($"\n📁 导出: {excelPath}");
             }
@@ -153,14 +177,106 @@ namespace Fanben.BrickPlugin.UI.Palettes
             }
         }
 
-        private static void EnsureLayers(CAD.AutoCAD.AcadLayerService layerSvc)
+        private static void Execute3DWallLayout(Autodesk.AutoCAD.EditorInput.Editor ed,
+            LayoutRequest request, TileRegion region, List<List<Point2D>> openingPolys)
         {
-            layerSvc.EnsureLayer(CAD.AutoCAD.AcadDrawingService.Layers.Outline, 7);
-            layerSvc.EnsureLayer(CAD.AutoCAD.AcadDrawingService.Layers.Hatch, 8);
-            layerSvc.EnsureLayer(CAD.AutoCAD.AcadDrawingService.Layers.Joint, 9);
-            layerSvc.EnsureLayer(CAD.AutoCAD.AcadDrawingService.Layers.Cut, 1);
-            layerSvc.EnsureLayer(CAD.AutoCAD.AcadDrawingService.Layers.Annotation, 3);
-            layerSvc.EnsureLayer(CAD.AutoCAD.AcadDrawingService.Layers.Avoidance, 2);
+            var settings3D = _mainPalette.Build3DRequest();
+            var wallSettings = settings3D.WallRegions.Count > 0
+                ? settings3D.WallRegions[0]
+                : new Wall3DRegion();
+
+            var wallRegion = new Wall3DRegion
+            {
+                Name = region.Name,
+                BoundaryPoints = region.BoundaryPoints,
+                BoundingBox = region.BoundingBox,
+                WallHeight = wallSettings.WallHeight,
+                WallThickness = wallSettings.WallThickness,
+                VerticalStart = wallSettings.VerticalStart
+            };
+
+            var areaAnalyzer = new AreaAnalyzer();
+            if (openingPolys != null)
+            {
+                foreach (var poly in openingPolys)
+                {
+                    var box = areaAnalyzer.ComputeBoundingBox(poly);
+                    wallRegion.Openings3D.Add(new Opening3DInfo
+                    {
+                        Name = $"洞口{wallRegion.Openings3D.Count + 1}",
+                        Boundary = box,
+                        BottomZ = 0,
+                        TopZ = box.Height > 1500 ? Math.Min(2100, wallRegion.TopZ) : Math.Min(box.Height, wallRegion.TopZ),
+                        Type = box.Height > 1500 ? "门" : "窗"
+                    });
+                }
+            }
+
+            var request3D = new Layout3DRequest
+            {
+                Layout2D = CloneLayoutSettings(request),
+                WallRegions = new System.Collections.Generic.List<Wall3DRegion> { wallRegion },
+                VerticalStart = settings3D.VerticalStart,
+                PreciseTrim = settings3D.PreciseTrim,
+                Presentation = request.Presentation
+            };
+
+            ed.WriteMessage($"\n⏳ 3D排砖计算中... 墙高:{wallRegion.WallHeight}mm 墙厚:{wallRegion.WallThickness}mm");
+            var result = new Wall3DLayoutEngine().Execute(request3D);
+            if (!result.Success)
+            {
+                ed.WriteMessage($"\n❌ 3D排砖失败: {result.ErrorMessage}");
+                return;
+            }
+
+            var doc = Application.DocumentManager.MdiActiveDocument;
+            using (doc.LockDocument())
+            {
+                var drawing3D = new Acad3DDrawingService();
+                var layerSvc = new AcadLayerService();
+                EnsureLayers(layerSvc);
+                layerSvc.EnsureLayer(Acad3DDrawingService.Layers3D.Wall3D, 150);
+                layerSvc.EnsureLayer(Acad3DDrawingService.Layers3D.Floor3D, 40);
+                layerSvc.EnsureLayer(Acad3DDrawingService.Layers3D.Opening3D, 2);
+
+                if (request3D.PreciseTrim && wallRegion.Openings3D.Count > 0)
+                    drawing3D.PreciseTrimWallBricks(result.WallPlacements, wallRegion.Openings3D,
+                        Acad3DDrawingService.Layers3D.Wall3D);
+                else
+                    drawing3D.CreateWallBrickSolids(result.WallPlacements, Acad3DDrawingService.Layers3D.Wall3D);
+            }
+
+            var summary = result.MaterialSummary;
+            ed.WriteMessage($"\n✅ 3D排砖完成! 墙砖:{result.WallPlacements.Count}块 | " +
+                $"整砖:{summary.WholeBrickCount} 切割:{summary.CutBrickCount} 损耗:{summary.WasteRate:F1}%");
+        }
+
+        private static LayoutRequest CloneLayoutSettings(LayoutRequest request)
+        {
+            return new LayoutRequest
+            {
+                BrickSpec = request.BrickSpec,
+                JointSetting = request.JointSetting,
+                Pattern = request.Pattern,
+                StartPointMode = request.StartPointMode,
+                CornerDirection = request.CornerDirection,
+                ManualStartPoint = request.ManualStartPoint,
+                AvoidanceMode = request.AvoidanceMode,
+                CutMode = request.CutMode,
+                MinCutRatio = request.MinCutRatio,
+                BrickBondOffset = request.BrickBondOffset,
+                Presentation = request.Presentation
+            };
+        }
+
+        private static void EnsureLayers(AcadLayerService layerSvc)
+        {
+            layerSvc.EnsureLayer(AcadDrawingService.Layers.Outline, 7);
+            layerSvc.EnsureLayer(AcadDrawingService.Layers.Hatch, 8);
+            layerSvc.EnsureLayer(AcadDrawingService.Layers.Joint, 9);
+            layerSvc.EnsureLayer(AcadDrawingService.Layers.Cut, 1);
+            layerSvc.EnsureLayer(AcadDrawingService.Layers.Annotation, 3);
+            layerSvc.EnsureLayer(AcadDrawingService.Layers.Avoidance, 2);
         }
     }
 }

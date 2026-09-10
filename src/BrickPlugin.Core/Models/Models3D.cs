@@ -65,8 +65,9 @@ namespace Fanben.BrickPlugin.Core.Models
         public BrickSpec OriginalSpec { get; set; }
 
         /// <summary>是否为切割砖</summary>
-        public bool IsCut => Math.Abs(ActualLength - OriginalSpec.Length) > 0.01 ||
-                              Math.Abs(ActualHeight - OriginalSpec.Width) > 0.01;
+        public bool IsCut => OriginalSpec != null &&
+                              (Math.Abs(ActualLength - OriginalSpec.Length) > 0.01 ||
+                               Math.Abs(ActualHeight - OriginalSpec.Width) > 0.01);
 
         /// <summary>水平行索引</summary>
         public int RowX { get; set; }
@@ -233,7 +234,7 @@ namespace Fanben.BrickPlugin.Core.Models
         public double WasteVolume { get; set; }
 
         /// <summary>损耗率</summary>
-        public double WasteRate => TotalArea > 0 ? (WasteVolume / TotalVolume) * 100.0 : 0;
+        public double WasteRate => TotalVolume > 0 ? (WasteVolume / TotalVolume) * 100.0 : 0;
 
         /// <summary>切割记录</summary>
         public System.Collections.Generic.List<CutRecord> CutRecords { get; set; }

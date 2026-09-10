@@ -127,8 +127,9 @@ namespace Fanben.BrickPlugin.Core.Models
         public BrickSpec OriginalSpec { get; set; }
 
         /// <summary>是否为切割砖</summary>
-        public bool IsCut => Math.Abs(ActualLength - OriginalSpec.Length) > 0.01 ||
-                              Math.Abs(ActualWidth - OriginalSpec.Width) > 0.01;
+        public bool IsCut => OriginalSpec != null &&
+                              (Math.Abs(ActualLength - OriginalSpec.Length) > 0.01 ||
+                               Math.Abs(ActualWidth - OriginalSpec.Width) > 0.01);
 
         /// <summary>是否为整砖</summary>
         public bool IsWhole => !IsCut;
@@ -170,13 +171,13 @@ namespace Fanben.BrickPlugin.Core.Models
         public double CutWidth { get; set; }
 
         /// <summary>废料长度</summary>
-        public double WasteLength => OriginalLength - CutLength;
+        public double WasteLength => Math.Max(0, OriginalLength - CutLength);
 
         /// <summary>废料宽度</summary>
-        public double WasteWidth => OriginalWidth - CutWidth;
+        public double WasteWidth => Math.Max(0, OriginalWidth - CutWidth);
 
         /// <summary>废料面积（mm²）</summary>
-        public double WasteArea => (OriginalLength * OriginalWidth) - (CutLength * CutWidth);
+        public double WasteArea => Math.Max(0, (OriginalLength * OriginalWidth) - (CutLength * CutWidth));
     }
 
     /// <summary>

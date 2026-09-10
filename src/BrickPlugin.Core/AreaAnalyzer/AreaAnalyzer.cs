@@ -40,10 +40,16 @@ namespace Fanben.BrickPlugin.Core.AreaAnalyzer
             List<List<Point2D>> innerPolylines)
         {
             var openings = new List<OpeningInfo>();
+            if (innerPolylines == null || innerPolylines.Count == 0)
+                return openings;
+
             int idx = 1;
 
             foreach (var polyline in innerPolylines)
             {
+                if (polyline == null || polyline.Count < 3)
+                    continue;
+
                 var box = ComputeBoundingBox(polyline);
                 openings.Add(new OpeningInfo
                 {

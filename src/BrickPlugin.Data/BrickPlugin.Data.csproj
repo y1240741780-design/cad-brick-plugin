@@ -13,8 +13,4 @@
     <ProjectReference Include="..\BrickPlugin.Core\BrickPlugin.Core.csproj" />
   </ItemGroup>
 
-  <ItemGroup>
-    <PackageReference Include="ClosedXML" Version="0.102.2" />
-  </ItemGroup>
-
 </Project>

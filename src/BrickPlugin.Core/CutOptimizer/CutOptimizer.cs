@@ -21,8 +21,17 @@ namespace Fanben.BrickPlugin.Core.CutOptimizer
             List<BrickPlacement> placements, BrickSpec spec,
             double minCutRatio, CutConstraintMode mode)
         {
+            placements = placements ?? new List<BrickPlacement>();
+
             if (mode == CutConstraintMode.None)
                 return (placements, new List<CutRecord>());
+
+            if (spec == null)
+                throw new ArgumentNullException(nameof(spec));
+            if (minCutRatio <= 0 || double.IsNaN(minCutRatio) || double.IsInfinity(minCutRatio))
+                minCutRatio = 1.0 / 3.0;
+            if (minCutRatio > 1.0)
+                minCutRatio = 1.0;
 
             var optimized = new List<BrickPlacement>();
             var cutRecords = new List<CutRecord>();
@@ -31,6 +40,11 @@ namespace Fanben.BrickPlugin.Core.CutOptimizer
 
             foreach (var placement in placements)
             {
+                if (placement == null)
+                    continue;
+                if (placement.OriginalSpec == null)
+                    placement.OriginalSpec = spec;
+
                 if (!placement.IsCut)
                 {
                     optimized.Add(placement);
@@ -43,40 +57,34 @@ namespace Fanben.BrickPlugin.Core.CutOptimizer
 
                 if (tooSmall && mode >= CutConstraintMode.MinSize)
                 {
-                    // 标记为不合格切割
-                    var cutRecord = new CutRecord
-                    {
-                        BrickId = placement.Id,
-                        OriginalLength = spec.Length,
-                        OriginalWidth = spec.Width,
-                        CutLength = placement.ActualLength,
-                        CutWidth = placement.ActualWidth
-                    };
-
-                    cutRecords.Add(cutRecord);
-
                     // PreferFullTile 模式：丢弃不合格的小碎块
                     if (mode >= CutConstraintMode.PreferFullTile)
+                    {
+                        cutRecords.Add(CreateCutRecord(placement, spec));
                         continue; // 不加入 optimized，相当于丢弃
+                    }
                 }
 
                 // 记录切割（即使是合格的）
                 if (placement.IsCut)
-                {
-                    cutRecords.Add(new CutRecord
-                    {
-                        BrickId = placement.Id,
-                        OriginalLength = spec.Length,
-                        OriginalWidth = spec.Width,
-                        CutLength = placement.ActualLength,
-                        CutWidth = placement.ActualWidth
-                    });
-                }
+                    cutRecords.Add(CreateCutRecord(placement, spec));
 
                 optimized.Add(placement);
             }
 
             return (optimized, cutRecords);
+        }
+
+        private static CutRecord CreateCutRecord(BrickPlacement placement, BrickSpec spec)
+        {
+            return new CutRecord
+            {
+                BrickId = placement.Id,
+                OriginalLength = spec.Length,
+                OriginalWidth = spec.Width,
+                CutLength = Math.Max(0, placement.ActualLength),
+                CutWidth = Math.Max(0, placement.ActualWidth)
+            };
         }
 
         /// <summary>

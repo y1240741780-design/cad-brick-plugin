@@ -38,7 +38,10 @@ namespace Fanben.BrickPlugin.Core.Models
 
         public Rect2D(double minX, double minY, double maxX, double maxY)
         {
-            MinX = minX; MinY = minY; MaxX = maxX; MaxY = maxY;
+            MinX = Math.Min(minX, maxX);
+            MinY = Math.Min(minY, maxY);
+            MaxX = Math.Max(minX, maxX);
+            MaxY = Math.Max(minY, maxY);
         }
 
         public double Width => MaxX - MinX;

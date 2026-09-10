@@ -102,14 +102,14 @@ namespace Fanben.BrickPlugin.Core.Algorithms
             var brickRect = new Rect2D(x, y, x + length, y + width);
 
             // 检查门窗洞口
-            foreach (var opening in region.Openings)
+            foreach (var opening in region.Openings ?? new List<OpeningInfo>())
             {
                 if (brickRect.Intersects(opening.Boundary))
                     return true;
             }
 
             // 检查手动避让区域
-            foreach (var zone in region.ManualAvoidanceZones)
+            foreach (var zone in region.ManualAvoidanceZones ?? new List<Rect2D>())
             {
                 if (brickRect.Intersects(zone))
                     return true;

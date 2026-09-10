@@ -90,12 +90,12 @@ namespace Fanben.BrickPlugin.Core.Algorithms
 
         private static bool IsPointInAvoidance(double x, double y, TileRegion region)
         {
-            foreach (var opening in region.Openings)
+            foreach (var opening in region.Openings ?? new List<OpeningInfo>())
             {
                 if (opening.Boundary.Contains(new Point2D(x, y)))
                     return true;
             }
-            foreach (var zone in region.ManualAvoidanceZones)
+            foreach (var zone in region.ManualAvoidanceZones ?? new List<Rect2D>())
             {
                 if (zone.Contains(new Point2D(x, y)))
                     return true;

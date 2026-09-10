@@ -41,32 +41,14 @@ namespace Fanben.BrickPlugin.CAD.AutoCAD
 
         public void DrawBrickOutline(BrickPlacement placement, string layerName)
         {
+            if (placement == null) return;
+
             using (var tr = _db.TransactionManager.StartTransaction())
             {
                 var bt = (BlockTable)tr.GetObject(_db.BlockTableId, OpenMode.ForRead);
                 var btr = (BlockTableRecord)tr.GetObject(bt[BlockTableRecord.ModelSpace], OpenMode.ForWrite);
 
-                // 创建矩形多段线
-                var poly = new Polyline();
-                double x = placement.Position.X;
-                double y = placement.Position.Y;
-                double w = placement.ActualLength;
-                double h = placement.ActualWidth;
-
-                poly.AddVertexAt(0, new Point2d(x, y), 0, 0, 0);
-                poly.AddVertexAt(1, new Point2d(x + w, y), 0, 0, 0);
-                poly.AddVertexAt(2, new Point2d(x + w, y + h), 0, 0, 0);
-                poly.AddVertexAt(3, new Point2d(x, y + h), 0, 0, 0);
-                poly.Closed = true;
-
-                // 旋转（如果非零）
-                if (Math.Abs(placement.Rotation) > 0.001)
-                {
-                    var center = new Point3d(x + w / 2, y + h / 2, 0);
-                    poly.TransformBy(Matrix3d.Rotation(
-                        placement.Rotation * Math.PI / 180.0, Vector3d.ZAxis, center));
-                }
-
+                var poly = CreatePlacementPolyline(placement);
                 poly.Layer = layerName;
                 btr.AppendEntity(poly);
                 tr.AddNewlyCreatedDBObject(poly, true);
@@ -76,6 +58,8 @@ namespace Fanben.BrickPlugin.CAD.AutoCAD
 
         public void DrawBrickOutlines(List<BrickPlacement> placements, string layerName)
         {
+            if (placements == null || placements.Count == 0) return;
+
             using (var tr = _db.TransactionManager.StartTransaction())
             {
                 var bt = (BlockTable)tr.GetObject(_db.BlockTableId, OpenMode.ForRead);
@@ -83,25 +67,9 @@ namespace Fanben.BrickPlugin.CAD.AutoCAD
 
                 foreach (var placement in placements)
                 {
-                    var poly = new Polyline();
-                    double x = placement.Position.X;
-                    double y = placement.Position.Y;
-                    double w = placement.ActualLength;
-                    double h = placement.ActualWidth;
+                    if (placement == null) continue;
 
-                    poly.AddVertexAt(0, new Point2d(x, y), 0, 0, 0);
-                    poly.AddVertexAt(1, new Point2d(x + w, y), 0, 0, 0);
-                    poly.AddVertexAt(2, new Point2d(x + w, y + h), 0, 0, 0);
-                    poly.AddVertexAt(3, new Point2d(x, y + h), 0, 0, 0);
-                    poly.Closed = true;
-
-                    if (Math.Abs(placement.Rotation) > 0.001)
-                    {
-                        var center = new Point3d(x + w / 2, y + h / 2, 0);
-                        poly.TransformBy(Matrix3d.Rotation(
-                            placement.Rotation * Math.PI / 180.0, Vector3d.ZAxis, center));
-                    }
-
+                    var poly = CreatePlacementPolyline(placement);
                     poly.Layer = layerName;
                     btr.AppendEntity(poly);
                     tr.AddNewlyCreatedDBObject(poly, true);
@@ -113,10 +81,13 @@ namespace Fanben.BrickPlugin.CAD.AutoCAD
 
         public void CreateBrickBlock(BrickPlacement placement, string blockName, string layerName)
         {
+            if (placement == null) return;
+
             // 先检查或创建块定义，然后插入块引用
             using (var tr = _db.TransactionManager.StartTransaction())
             {
                 var bt = (BlockTable)tr.GetObject(_db.BlockTableId, OpenMode.ForRead);
+                ObjectId blockDefId;
 
                 // 如果块定义不存在则创建
                 if (!bt.Has(blockName))
@@ -124,6 +95,8 @@ namespace Fanben.BrickPlugin.CAD.AutoCAD
                     bt.UpgradeOpen();
                     var btrDef = new BlockTableRecord();
                     btrDef.Name = blockName;
+                    blockDefId = bt.Add(btrDef);
+                    tr.AddNewlyCreatedDBObject(btrDef, true);
 
                     // 在块定义中创建矩形
                     var poly = new Polyline();
@@ -135,15 +108,18 @@ namespace Fanben.BrickPlugin.CAD.AutoCAD
                     poly.Layer = "0";
 
                     btrDef.AppendEntity(poly);
-                    bt.Add(btrDef);
-                    tr.AddNewlyCreatedDBObject(btrDef, true);
+                    tr.AddNewlyCreatedDBObject(poly, true);
+                }
+                else
+                {
+                    blockDefId = bt[blockName];
                 }
 
                 // 插入块引用到模型空间
                 var btrModel = (BlockTableRecord)tr.GetObject(bt[BlockTableRecord.ModelSpace], OpenMode.ForWrite);
                 var blockRef = new BlockReference(
                     new Point3d(placement.Position.X, placement.Position.Y, 0),
-                    bt[blockName]);
+                    blockDefId);
 
                 if (Math.Abs(placement.Rotation) > 0.001)
                 {
@@ -159,24 +135,15 @@ namespace Fanben.BrickPlugin.CAD.AutoCAD
 
         public void CreateBrickHatch(BrickPlacement placement, string patternName, string layerName)
         {
+            if (placement == null) return;
+
             using (var tr = _db.TransactionManager.StartTransaction())
             {
                 var bt = (BlockTable)tr.GetObject(_db.BlockTableId, OpenMode.ForRead);
                 var btr = (BlockTableRecord)tr.GetObject(bt[BlockTableRecord.ModelSpace], OpenMode.ForWrite);
 
                 // 创建边界多段线
-                double x = placement.Position.X;
-                double y = placement.Position.Y;
-                double w = placement.ActualLength;
-                double h = placement.ActualWidth;
-
-                var boundary = new Polyline();
-                boundary.AddVertexAt(0, new Point2d(x, y), 0, 0, 0);
-                boundary.AddVertexAt(1, new Point2d(x + w, y), 0, 0, 0);
-                boundary.AddVertexAt(2, new Point2d(x + w, y + h), 0, 0, 0);
-                boundary.AddVertexAt(3, new Point2d(x, y + h), 0, 0, 0);
-                boundary.Closed = true;
-
+                var boundary = CreatePlacementPolyline(placement);
                 btr.AppendEntity(boundary);
                 tr.AddNewlyCreatedDBObject(boundary, true);
 
@@ -292,6 +259,8 @@ namespace Fanben.BrickPlugin.CAD.AutoCAD
 
         public void CreateMaterialTable(Point2D insertPoint, MaterialSummary summary)
         {
+            if (summary == null) return;
+
             using (var tr = _db.TransactionManager.StartTransaction())
             {
                 var bt = (BlockTable)tr.GetObject(_db.BlockTableId, OpenMode.ForRead);
@@ -299,7 +268,9 @@ namespace Fanben.BrickPlugin.CAD.AutoCAD
 
                 // 创建 Table
                 var table = new Table();
-                table.SetSize(3, 5, 40, 10); // 3行5列
+                table.SetSize(3, 5); // 3行5列
+                table.SetRowHeight(10);
+                table.SetColumnWidth(40);
                 table.Position = new Point3d(insertPoint.X, insertPoint.Y, 0);
 
                 // 表头
@@ -334,6 +305,30 @@ namespace Fanben.BrickPlugin.CAD.AutoCAD
             {
                 return false;
             }
+        }
+
+        private static Polyline CreatePlacementPolyline(BrickPlacement placement)
+        {
+            var poly = new Polyline();
+            double x = placement.Position.X;
+            double y = placement.Position.Y;
+            double w = placement.ActualLength;
+            double h = placement.ActualWidth;
+
+            poly.AddVertexAt(0, new Point2d(x, y), 0, 0, 0);
+            poly.AddVertexAt(1, new Point2d(x + w, y), 0, 0, 0);
+            poly.AddVertexAt(2, new Point2d(x + w, y + h), 0, 0, 0);
+            poly.AddVertexAt(3, new Point2d(x, y + h), 0, 0, 0);
+            poly.Closed = true;
+
+            if (Math.Abs(placement.Rotation) > 0.001)
+            {
+                var center = new Point3d(x + w / 2, y + h / 2, 0);
+                poly.TransformBy(Matrix3d.Rotation(
+                    placement.Rotation * Math.PI / 180.0, Vector3d.ZAxis, center));
+            }
+
+            return poly;
         }
     }
 }

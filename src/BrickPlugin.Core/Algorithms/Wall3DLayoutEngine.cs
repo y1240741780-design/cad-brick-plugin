@@ -28,6 +28,8 @@ namespace Fanben.BrickPlugin.Core.Algorithms
             try
             {
                 // 校验
+                if (request == null)
+                    throw new ArgumentNullException(nameof(request), "3D排砖请求不能为空");
                 if (request.WallRegions == null || request.WallRegions.Count == 0)
                     throw new ArgumentException("没有指定3D墙面区域");
                 if (request.Layout2D?.BrickSpec == null)
@@ -35,6 +37,11 @@ namespace Fanben.BrickPlugin.Core.Algorithms
 
                 var spec = request.Layout2D.BrickSpec;
                 var joint = request.Layout2D.JointSetting;
+                if (spec.Length <= 0 || spec.Width <= 0)
+                    throw new ArgumentException("砖规格长宽必须大于 0");
+                if (spec.Thickness <= 0)
+                    spec.Thickness = 10;
+                joint = joint ?? new JointSetting();
 
                 // ===== 1. 地砖排版（2D，复用现有引擎）=====
                 if (request.Layout2D.Regions != null && request.Layout2D.Regions.Count > 0)
@@ -48,6 +55,14 @@ namespace Fanben.BrickPlugin.Core.Algorithms
 
                 foreach (var wall in request.WallRegions)
                 {
+                    if (wall == null)
+                        continue;
+                    if (wall.BoundaryPoints != null && wall.BoundaryPoints.Count > 0)
+                        wall.BoundingBox = new Fanben.BrickPlugin.Core.AreaAnalyzer.AreaAnalyzer()
+                            .ComputeBoundingBox(wall.BoundaryPoints);
+                    if (wall.BoundingBox.Width <= 0 || wall.WallHeight <= 0 || wall.WallThickness <= 0)
+                        throw new ArgumentException($"3D墙面[{wall.Name ?? "未命名"}]参数无效");
+
                     var wallPlacements = LayoutWall3D(wall, spec, joint,
                         request.VerticalStart,
                         request.Layout2D.Pattern,
@@ -190,8 +205,8 @@ namespace Fanben.BrickPlugin.Core.Algorithms
                     return wall.BaseZ;  // 从地面整砖起步
 
                 case VerticalStartMode.Top:
-                    // 从墙顶往下：确保顶部是整砖
-                    return wall.TopZ - (Math.Ceiling(wall.WallHeight / stepZ) * stepZ) + spec.Width;
+                    // 从墙顶往下：顶部先保留一整块砖，底部按需要切割
+                    return wall.TopZ - spec.Width;
 
                 case VerticalStartMode.Center:
                     // 居中：上下对称
@@ -291,12 +306,16 @@ namespace Fanben.BrickPlugin.Core.Algorithms
                 }
             }
 
+            double wallArea = spec.Thickness > 0
+                ? totalVol / (spec.Thickness / 1000.0)
+                : wallPlacements.Count * spec.Length * spec.Width / 1_000_000.0;
+
             var summary = new Material3DSummary
             {
                 SpecName = spec.Name,
                 WholeBrickCount = whole3D + (floorSummary?.WholeBrickCount ?? 0),
                 CutBrickCount = cut3D + (floorSummary?.CutBrickCount ?? 0),
-                TotalArea = totalVol / (spec.Thickness / 1000.0) + (floorSummary?.TotalArea ?? 0),
+                TotalArea = wallArea + (floorSummary?.TotalArea ?? 0),
                 TotalVolume = totalVol,
                 WasteVolume = wasteVol
             };

@@ -14,4 +14,8 @@
     <ProjectReference Include="..\BrickPlugin.Core\BrickPlugin.Core.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <Compile Remove="Palettes\BrickPaletteSet.cs" />
+  </ItemGroup>
+
 </Project>

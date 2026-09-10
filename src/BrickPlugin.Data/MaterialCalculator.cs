@@ -14,12 +14,22 @@ namespace Fanben.BrickPlugin.Data
         /// </summary>
         public List<MaterialSummary> SummarizeBySpec(List<LayoutResult> results)
         {
-            var allPlacements = results.SelectMany(r => r.Placements).ToList();
-            var allCutRecords = results.SelectMany(r => r.MaterialSummary?.CutRecords ?? new List<CutRecord>()).ToList();
+            if (results == null || results.Count == 0)
+                return new List<MaterialSummary>();
+
+            var allPlacements = results
+                .Where(r => r?.Placements != null)
+                .SelectMany(r => r.Placements)
+                .Where(p => p?.OriginalSpec != null)
+                .ToList();
+            var allCutRecords = results
+                .Where(r => r?.MaterialSummary?.CutRecords != null)
+                .SelectMany(r => r.MaterialSummary.CutRecords)
+                .ToList();
 
             // 按原始规格分组
             var groups = allPlacements
-                .GroupBy(p => p.OriginalSpec.Name)
+                .GroupBy(p => p.OriginalSpec.Name ?? "未命名规格")
                 .ToList();
 
             var summaries = new List<MaterialSummary>();
@@ -32,8 +42,9 @@ namespace Fanben.BrickPlugin.Data
                 double brickArea = (spec.Length * spec.Width) / 1_000_000.0;
                 double totalArea = (whole + cut) * brickArea;
 
+                var placementIds = new HashSet<int>(group.Select(p => p.Id));
                 var groupCutRecords = allCutRecords
-                    .Where(cr => group.Any(p => p.Id == cr.BrickId))
+                    .Where(cr => placementIds.Contains(cr.BrickId))
                     .ToList();
 
                 double wasteArea = groupCutRecords.Sum(cr => cr.WasteArea / 1_000_000.0);
@@ -68,6 +79,9 @@ namespace Fanben.BrickPlugin.Data
         /// </summary>
         public string GenerateSummaryText(MaterialSummary summary)
         {
+            if (summary == null)
+                return "暂无材料统计";
+
             return $"规格: {summary.SpecName} | " +
                    $"整砖: {summary.WholeBrickCount}块 | " +
                    $"切割: {summary.CutBrickCount}块 | " +
